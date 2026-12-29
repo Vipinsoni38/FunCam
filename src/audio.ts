@@ -104,6 +104,8 @@ export function say(text: string, interrupt = false) {
   speechSynthesis.speak(u);
 }
 
+export const hush = () => { if ('speechSynthesis' in window) speechSynthesis.cancel(); };
+
 const soon = (d: number) => (ctx?.currentTime ?? 0) + d;
 export const sfx = {
   tick: () => tone(520, 0.12, 0.3),
@@ -123,7 +125,9 @@ export const sfx = {
   smash: () => {
     noise(0.7, 0.9, 2800, 'highpass');
     for (let i = 0; i < 7; i++) tone(1800 + Math.random() * 3500, 0.3, 0.09, { type: 'sine', to: 1600, at: soon(Math.random() * 0.25) });
-    [311, 294, 277, 262].forEach((f, i) => tone(f, i === 3 ? 0.9 : 0.24, 0.16, { type: 'sawtooth', at: soon(0.45 + i * 0.27), cut: 1200 })); // sad trombone
+    sfx.out(0.45);
   },
+  /** Sad trombone. */
+  out: (delay = 0) => [311, 294, 277, 262].forEach((f, i) => tone(f, i === 3 ? 0.9 : 0.24, 0.16, { type: 'sawtooth', at: soon(delay + i * 0.27), cut: 1200 })),
   win: () => { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.35, 0.25, { at: soon(i * 0.12) })); sfx.cheer(); },
 };

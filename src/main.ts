@@ -1,5 +1,5 @@
 import './style.css';
-import { music, say, sfx, toggleMute, unlock } from './audio';
+import { hush, music, say, sfx, toggleMute, unlock } from './audio';
 import { DemoSource } from './demo';
 import { Hazard, SHOUT, type Kind, type Target } from './hazards';
 import { COSTUMES, DARES, FAILS, NAMES, pick, PRAISE, shuffle, SMASHES } from './party';
@@ -9,10 +9,10 @@ import { CameraSource, type Face, type Source } from './tracker';
 
 const ROUND_SECONDS = 30, WINS_NEEDED = 2;
 const FREEZE_SECONDS = 3.6, REACT = 0.8;                                // time to stop moving
-const COST = { glass: 0.15, head: 0.08, moved: 0.12 }, REFILL = 0.12;   // share of a full glass
+const COST = { glass: 0.18, head: 0.1, moved: 0.15 }, REFILL = 0.1;   // share of a full glass
 /** Rounds get faster: seconds between waves, and seconds for a hazard to reach you. */
-const waveGap = () => Math.max(1.7, 3.5 - round * 0.4) * (hurry ? 0.75 : 1);
-const travelTime = () => Math.max(1.4, 2.6 - round * 0.3);
+const waveGap = () => Math.max(1.5, 3.0 - round * 0.35) * (hurry ? 0.75 : 1);
+const travelTime = () => Math.max(1.15, 2.2 - round * 0.27);
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 
 type Phase = 'home' | 'lobby' | 'countdown' | 'play' | 'roundEnd' | 'over';
@@ -20,7 +20,10 @@ interface Player {
   face: Face | null; h: number; seen: number;
   rest: number; // usual head height on screen, ignoring ducks, so hazards aim at the standing player
   glass: Glass; still: { base: Face; moved: boolean } | null;
-  wins: number; smashed: boolean; sabotaged: boolean; avatar: string; photo: string;
+  wins: number;
+  smashed: boolean; // out of the round, because the glass fell or ran dry
+  empty: boolean;   // ran dry: out, but still wearing the glass
+  sabotaged: boolean; avatar: string; photo: string;
   name: string; costume: number;
 }
 
@@ -33,11 +36,27 @@ let round = 1, clock = 0, timeLeft = ROUND_SECONDS, readyFor = 0, lastBeep = 0, 
 let hazards: Hazard[] = [], bag: Kind[] = [], nextWave = 0, waves = 0;
 let frozenFor = -1; // seconds into a freeze, or -1
 let hurry = false;
+let finish = -1; // seconds until the results once the round is decided, or -1
+const FINISH_SECONDS = 1.8; // long enough to see the glass smash
 
 const newPlayer = (): Player => ({
   face: null, h: 0, seen: 0, rest: 0, glass: new Glass(1), still: null,
-  wins: 0, smashed: false, sabotaged: false, avatar: '', photo: '', name: '', costume: 0,
+  wins: 0, smashed: false, empty: false, sabotaged: false, avatar: '', photo: '', name: '', costume: 0,
 });
+
+/** The final screen has its own buttons. */
+const canRestart = () => phase !== 'home' && phase !== 'over';
+function restart() {
+  if (!canRestart()) return;
+  $('#restart').blur(); // so a later key press doesn't click it again
+  goHome();
+}
+
+/** Back to the title screen, with the camera and music off. */
+function goHome() {
+  source?.stop(); source = null; players = [];
+  music.stop(); hush(); renderer.reset(); setPhase('home');
+}
 
 function setPhase(p: Phase) {
   phase = p; clock = 0;
@@ -45,9 +64,10 @@ function setPhase(p: Phase) {
   $('#hud').hidden = p === 'home' || p === 'lobby' || p === 'over';
   $('#results').hidden = p !== 'roundEnd' && p !== 'over';
   $('#resButtons').hidden = p !== 'over';
+  $('#restart').hidden = !canRestart();
   if (p !== 'play') { hazards = []; frozenFor = -1; $('#command').hidden = true; }
   big('');
-  $('#hint').textContent = p === 'play' && players.length === 2 ? 'Spectators: one gust each per round. Q hits the left player, P hits the right. M mutes.' : '';
+  $('#hint').textContent = p === 'play' && players.length === 2 ? 'Spectators: one gust each per round. Q hits the left player, P hits the right. M mutes, R restarts.' : '';
 }
 /** Text that pops up over a player's head and floats away. */
 function pop(p: Player, text: string, kind = '') {
@@ -98,10 +118,10 @@ function lobby() {
 
 function startRound() {
   renderer.reset();
-  timeLeft = ROUND_SECONDS; bag = []; hazards = []; nextWave = 0.8; waves = 0; frozenFor = -1; lastBeep = 0; hurry = false;
+  timeLeft = ROUND_SECONDS; bag = []; hazards = []; nextWave = 0.8; waves = 0; frozenFor = -1; finish = -1; lastBeep = 0; hurry = false;
   const outfits = shuffle(COSTUMES.map((_, i) => i));
   players.forEach((p, i) => Object.assign(p, {
-    glass: new Glass(0.85 + round * 0.15), smashed: false, sabotaged: false, still: null, photo: '', costume: outfits[i],
+    glass: new Glass(0.95 + round * 0.17), smashed: false, empty: false, sabotaged: false, still: null, photo: '', costume: outfits[i],
   }));
   music.play(108 + round * 6);
   if (round === 1) say(players.length === 2 ? `${players[0].name}, versus, ${players[1].name}!` : `Make some noise for ${players[0].name}!`, true);
@@ -200,6 +220,13 @@ function freeze(dt: number, now: number) {
 }
 
 function play(dt: number, now: number) {
+  // Last one standing wins: the first player out decides the round, and the survivor can't lose any more.
+  if (finish < 0 && players.some((p) => p.smashed)) {
+    finish = FINISH_SECONDS; hazards = [];
+    if (frozenFor >= 0) { frozenFor = -1; $('#command').hidden = true; music.freeze(false); }
+  }
+  if (finish >= 0) { finish -= dt; if (finish < 0) endRound(); return; }
+
   timeLeft -= dt;
   if (!hurry && timeLeft < 10) {
     hurry = true; music.play(126 + round * 6);
@@ -222,7 +249,7 @@ function play(dt: number, now: number) {
     }
   }
   hazards = hazards.filter((z) => !z.done);
-  if (timeLeft <= 0 || players.every((p) => p.smashed)) endRound();
+  if (timeLeft <= 0) endRound();
 }
 
 function cheer(p: Player, text: string, bonus = false) {
@@ -240,16 +267,22 @@ function hurt(p: Player, amount: number, push: number, text: string) {
 function updateGlasses(dt: number, now: number) {
   let missing = '';
   players.forEach((p) => {
+    if (p.face && p.empty) p.glass.update(dt, p.face, p.h, false); // keep the empty glass on the head
     if (!p.face || p.smashed) return;
     const lost = now - p.seen > 1200;
-    p.glass.update(dt, p.face, p.h, phase === 'play' && !lost);
-    if (phase === 'play' && lost) {
+    p.glass.update(dt, p.face, p.h, phase === 'play' && finish < 0 && !lost);
+    if (phase === 'play' && finish < 0 && lost) {
       p.glass.level = Math.max(0, p.glass.level - 0.08 * dt); // hiding from the camera isn't a strategy
       missing = players.length === 1 ? 'Come back!' : `${p.name}, come back!`;
     }
     if (p.glass.spilling > 0) {
       renderer.spill(p.face, p.h, p.glass, p.glass.spilling, p.glass.spillSide);
       if (now - lastDrip > 90) { lastDrip = now; sfx.drip(); }
+    }
+    if (phase === 'play' && !p.glass.fallen && p.glass.level < 0.005) { // shows as 0%
+      p.smashed = p.empty = true;
+      pop(p, 'Out of water!', 'bad'); sfx.out(); say(`${p.name} is out!`, true);
+      p.photo = shot(p, true);
     }
     if (p.glass.fallen) {
       p.smashed = true;
@@ -271,7 +304,7 @@ function endRound() {
   let title: string, text = '', over = true, dare = '';
   if (players.length === 1) {
     const best = Number(localStorage.getItem('dontspill.best') ?? 0);
-    title = players[0].smashed ? 'Smashed it!' : `${s[0]}% left`;
+    title = players[0].empty ? 'Bone dry!' : players[0].smashed ? 'Smashed it!' : `${s[0]}% left`;
     text = s[0] > best ? 'New best!' : `Best so far: ${best}%`;
     if (players[0].smashed) dare = pick(DARES);
     localStorage.setItem('dontspill.best', String(Math.max(best, s[0])));
@@ -288,7 +321,7 @@ function endRound() {
   $('#photos').replaceChildren(...players.map((p, i) => {
     const f = document.createElement('figure'), img = new Image(), cap = document.createElement('figcaption');
     img.src = p.photo || p.avatar; img.alt = '';
-    cap.textContent = p.smashed ? 'Smashed!' : `${s[i]}% left`;
+    cap.textContent = p.empty ? 'Out of water!' : p.smashed ? 'Smashed!' : `${s[i]}% left`;
     const who = document.createElement('strong'); who.textContent = p.name; cap.prepend(who);
     f.append(img, cap);
     return f;
@@ -347,7 +380,7 @@ function frame(now = 0) {
     const lift = phase === 'countdown' ? Math.max(0, 1 - clock / 0.8) ** 2 * innerHeight * 0.6 : 0;
     for (const p of players) if (p.face) {
       renderer.costume(p.face, p.h, p.costume);
-      if (p.smashed) continue;
+      if (p.smashed && !p.empty) continue;
       renderer.glass(p.face, p.h, p.glass, lift);
     }
     for (const z of hazards) renderer.hazard(z, targetOf(z.owner));
@@ -359,10 +392,12 @@ function frame(now = 0) {
 $('#one').onclick = () => start(1);
 $('#two').onclick = () => start(2);
 $('#again').onclick = lobby;
-$('#menu').onclick = () => { source?.stop(); source = null; music.stop(); players = []; renderer.reset(); setPhase('home'); };
+$('#restart').onclick = restart;
+$('#menu').onclick = goHome;
 addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'm' && !e.repeat) { toggleMute(); return; }
-  if (phase !== 'play' || players.length < 2 || e.repeat) return;
+  if (e.key.toLowerCase() === 'r' && !e.repeat && !e.metaKey && !e.ctrlKey) { restart(); return; }
+  if (phase !== 'play' || finish >= 0 || players.length < 2 || e.repeat) return;
   const p = players[e.key.toLowerCase() === 'q' ? 0 : e.key.toLowerCase() === 'p' ? 1 : -1];
   if (!p || p.sabotaged || p.smashed) return;
   p.sabotaged = true; pop(p, 'Whoosh!', 'bad'); p.glass.gust(Math.random() < 0.5 ? 1 : -1); sfx.gust();
