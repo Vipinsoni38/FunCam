@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Don't Spill!</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥛</text></svg>" />
+</head>
+<body>
+  <video id="cam" playsinline muted></video>
+  <div id="stage"></div>
+
+  <div id="glow"></div>
+
+  <div id="hud" hidden>
+    <div class="card p0"><img alt="" /><div class="meter"><i></i></div><b>90%</b><span class="wins"></span><span class="name"></span></div>
+    <div id="timer">30</div>
+    <div class="card p1"><b>90%</b><div class="meter"><i></i></div><img alt="" /><span class="wins"></span><span class="name"></span></div>
+  </div>
+  <div id="command" class="ice" hidden><span id="cmdText"></span><div id="cmdBar"><i></i></div></div>
+  <div id="big" aria-live="polite"></div>
+  <div id="hint"></div>
+
+  <main id="home" class="panel">
+    <h1><span>Don't</span> <span>Spill!</span></h1>
+    <p>There's a full glass of water on your head.<br />Dodge the arrows, and freeze when the music stops.</p>
+    <div class="row">
+      <button id="two">2 players</button>
+      <button id="one" class="alt">Solo</button>
+    </div>
+    <p id="status" role="status">Uses your camera. Video never leaves this device.</p>
+  </main>
+
+  <section id="results" class="panel" hidden>
+    <h2 id="resTitle"></h2>
+    <div id="photos"></div>
+    <p id="resText"></p>
+    <div id="dare" hidden><b>Loser's dare</b><span id="dareText"></span></div>
+    <div class="row" id="resButtons">
+      <button id="again">Play again</button>
+      <button id="menu" class="alt">Menu</button>
+    </div>
+  </section>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
